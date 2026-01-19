@@ -9,11 +9,34 @@ Official PyTorch code for the paper:  [*TransFG: A Transformer Architecture for 
 
 ![](./TransFG.png)
 
-## Dependencies:
-+ Python 3.7.3
-+ PyTorch 1.5.1
-+ torchvision 0.6.1
-+ ml_collections
+## Environment (MacBook Air M2 / fp32)
+
+- Python 3.10+
+- PyTorch 2.x with MPS support (Metal) or CPU fallback
+- torchvision 0.16+
+- TensorBoard + FiftyOne for logging/inspection
+
+Create the conda environment:
+
+```bash
+conda env create -f environment.yml
+conda activate transfg-mps
+```
+
+Or install via pip (arm64 macOS):
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+```
+
+Capture the environment hash for metadata (recommended):
+
+```bash
+conda env export --from-history > env_export.yml
+shasum -a 256 env_export.yml > env_export.sha
+```
 
 ## Usage
 ### 1. Download Google pre-trained ViT models
@@ -43,12 +66,43 @@ Install dependencies with the following command:
 pip3 install -r requirements.txt
 ```
 
-### 4. Train
+### 4. Smoke train (flower102 tiny, fp32)
 
-To train TransFG on CUB-200-2011 dataset with 4 gpus in FP-16 mode for 10000 steps run:
+Single-device run on MacBook Air M2 (prefers MPS, falls back to CPU). Uses ViT-B_16 pretrained model.
+Uses the flower102 tiny subsets (≤2 batches) for a fast smoke pass:
 
 ```bash
-CUDA_VISIBLE_DEVICES=0,1,2,3 python3 -m torch.distributed.launch --nproc_per_node=4 train.py --dataset CUB_200_2011 --split overlap --num_steps 10000 --fp16 --name sample_run
+DATA_ROOT=${DATA_ROOT:-/path/to/data}
+python train.py --name flower_mps \
+  --dataset flowers-102 --data_root "$DATA_ROOT"/flowers-102 --model_type ViT-B_16 --img_size 64 \
+  --num_steps 10 --eval_every 5 --train_batch_size 4 --eval_batch_size 2 \
+  --output_dir output --prefer_mps \
+  --tiny_train_subset flower102_tiny --tiny_infer_subset flower102_tiny \
+  --pretrained_dir /path/to/ViT-B_16.npz 
+```
+
+Artifacts: TensorBoard at `output/tb/flower_mps`, predictions at `output/flower_mps/fiftyone/predictions.jsonl`, labelmap at `output/flower_mps/labelmap.json`, env stamp at `output/flower_mps/env_stamp.json`, and retention note at `output/flower_mps/RETENTION.txt`.
+
+### 5. Eval-only inference with prediction export
+
+Run eval-only against an existing checkpoint:
+
+```bash
+DATA_ROOT=${DATA_ROOT:-/path/to/data}
+python eval.py --name flower_eval \
+  --dataset flowers-102 --data_root "$DATA_ROOT"/flowers-102 --img_size 64 --eval_batch_size 2 \
+  --checkpoint output/flower_mps/checkpoints/ckpt.bin \
+  --output_dir output --prefer_mps --tiny_infer_subset flower102_tiny
+```
+
+Artifacts: TensorBoard at `output/tb/flower_eval`, predictions at `output/flower_eval/fiftyone/predictions.jsonl`, labelmap at `output/flower_eval/labelmap.json`, env stamp at `output/flower_eval/env_stamp.json`, and retention note at `output/flower_eval/RETENTION.txt`.
+
+### 6. Pytest smoke tests (tiny subsets)
+
+Run the fast smoke suite (≤2 batches/split):
+
+```bash
+pytest -m "smoke or smoke_train or smoke_eval" -q
 ```
 
 ## Citation
